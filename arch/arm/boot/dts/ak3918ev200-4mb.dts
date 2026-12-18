@@ -1,0 +1,119 @@
+#include "ak3918en080_v200.dts"
+
+/*
+ * AK3918EV200 on a 4 MiB NOR board (stock V380, EVB_CBD_AK3918EV200_V1.0.0):
+ * 32 MiB DRAM, SPI NOR P25Q32SH (4 MiB), SC1346 sensor, ATBM603x SDIO WiFi,
+ * PTZ steppers. Based on the generic EV200 board (en080_v200 + demb
+ * overrides); differences from ak3918ev200-demb:
+ *
+ *  - DRAM is 32 MiB, not the 64 MiB the EV330-family dtsi assumes.
+ *  - The ION dma_reserved heap uses the stock board's region at the top
+ *    of the 32 MiB (0x81600000, 10 MiB), not the 64 MiB layout's.
+ *  - No ramoops/bootcount reserved words: the stock U-Boot has no boot
+ *    counter, and with 32 MiB the no-map hole at 0x81f20000 is not the
+ *    layout the demb board is tuned for.
+ *  - Bootargs describe the 4 MiB NOR behind the stock SPL/U-Boot
+ *    (boot 160K + env at 0x28000 + DTB at 0x2a000); the split-layout
+ *    parser finds firmware.bin at 0x40000 and derives kernel/rootfs.
+ *  - Ethernet disabled: this board has no PHY (stock status = "disable").
+ */
+
+/ {
+	model = "EVB_CBD_AK3918EV200_V1.0.0-4MB";
+
+	chosen {
+		bootargs = "console=ttySAK0,115200n8 mtdparts=spi0.0:160K@0x0(boot),4K@0x28000(env),4K@0x29000(envbk),40K@0x2A000(dtb),3584K@0x40000(firmware)";
+	};
+
+	memory {
+		reg = <0x80000000 0x2000000>;
+	};
+
+/*
+ * The EV200 include chain references &dma_reserved (ramdisk node) but
+ * never defines it (the definition lives in the EV330 dtsi, which this
+ * chain does not include). Define the stock board's reserved region
+ * here: top 10 MiB of the 32 MiB DRAM, as in the vendor DTB.
+ */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		dma_reserved: dma_reserved@81600000 {
+			reg = <0x81600000 0xa00000>;
+			status = "okay";
+		};
+	};
+
+	ion {
+		compatible = "anyka,ak39ev330-ion-reserve";
+		memory-region = <&dma_reserved>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		dma_reserved_heap: dma_reserved_heap {
+			compatible = "anyka,dma-reserve";
+			ion-id = <1>;
+			ion-type = <1>;
+			base-address = <0x81600000>;
+			size = <0xa00000>;
+			align = <0x4>;
+			status = "okay";
+		};
+	};
+};
+
+&ethernet {
+	status = "disabled";
+};
+
+/*
+ * The SD card slot lives on the second MMC host (mmc1), which the
+ * EV330-family dtsi leaves disabled. The stock board uses it
+ * (bus-width 4, power on GPIO 51, reset on GPIO 62, pads 41-46), so
+ * define its pin group from the vendor DTB and enable the host.
+ */
+&gpio {
+	mci1_pins: mci1_pins {
+		anyka,pins = <41 42 43 44 45 46>;
+		anyka,function = <1>;
+		anyka,pull = <0x10>;
+	};
+};
+
+&mmc1 {
+	compatible = "anyka,ak3918ev200-mmc1", "anyka,ak39ev330-mmc1";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mci1_pins>;
+	bus-width = <4>;
+	max-frequency = <25000000>;
+	non-removable;
+	cap-sd-highspeed;
+	power-pins = <&gpio 51 0>;
+	reset-pins = <&gpio 62 0>;
+	status = "okay";
+};
+
+/* The key button is board wiring; leave it to userspace like demb does. */
+&gpiokeys {
+	status = "disabled";
+};
+
+&saradc {
+	status = "okay";
+};
+
+/*
+ * Night-mode pads (IR-cut coils, IR/white LEDs) are board wiring and are
+ * claimed here only as wifi_en, as on the generic board; majestic sets
+ * the rest from its config (nightMode.irCutPin1/2 etc.).
+ */
+&user_gpio {
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	gpio-names = "wifi_en";
+	gpios = <&gpio 34 0>;
+	output-defaults = <1>;
+};
